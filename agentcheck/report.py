@@ -57,9 +57,11 @@ def check_line(result):
     print(line)
 
 
-def verdict_block(verdict: str, fixes: list, notes: list):
+def verdict_block(verdict: str, score: int, profile: str, fixes: list, notes: list):
     style = VERDICT_STYLE[verdict]
-    print(f"\n  → {VERDICT_ICON[verdict]} {style(VERDICT_LABEL[verdict])}")
+    print(f"\n  → {VERDICT_ICON[verdict]} {style(VERDICT_LABEL[verdict])} · {bold(f'{score}/100')}")
+    if profile:
+        print(dim(f"     {profile}"))
     for fix in fixes:
         print(_wrap(fix, marker="•"))
     for note in notes:
@@ -74,11 +76,12 @@ def _wrap(text: str, marker: str) -> str:
 
 
 def summary(rows: list):
-    """rows: [(model_name, verdict)]"""
+    """rows: [(model_name, verdict, score)], best first."""
     if len(rows) < 2:
         return
     print(bold("Summary"))
-    for name, verdict in rows:
+    for name, verdict, score in sorted(rows, key=lambda r: -r[2]):
         style = VERDICT_STYLE[verdict]
-        print(f"  {VERDICT_ICON[verdict]} {style(VERDICT_LABEL[verdict]):<24} {name}")
+        label = style(f"{VERDICT_LABEL[verdict]:<17}")
+        print(f"  {VERDICT_ICON[verdict]} {score:>3}/100  {label} {name}")
     print()

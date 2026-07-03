@@ -20,6 +20,9 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("models", nargs="*", help="models to check (default: every installed model)")
     p.add_argument("--endpoint", default=OLLAMA_DEFAULT,
                    help="runtime base URL — Ollama or any OpenAI-compatible server (default: %(default)s)")
+    p.add_argument("--quick", action="store_true",
+                   help="run only the six core checks (faster; skips many-tools, chaining, "
+                        "parallel, fidelity, and long-context)")
     p.add_argument("--trials", type=int, default=2,
                    help="trials per check; tool calling is stochastic (default: %(default)s)")
     p.add_argument("--temperature", type=float, default=0.1,
@@ -37,9 +40,10 @@ def _check_model(rt, name, args, quiet: bool) -> dict:
     if not quiet:
         report.model_header(meta)
 
+    checks = [(i, l, f) for i, l, f, in_quick in CHECKS if in_quick or not args.quick]
     results: list[CheckResult] = []
     skip_rest = False
-    for check_id, label, fn in CHECKS:
+    for check_id, label, fn in checks:
         if skip_rest:
             results.append(CheckResult(check_id, label, []))
             if not quiet:
@@ -54,9 +58,9 @@ def _check_model(rt, name, args, quiet: bool) -> dict:
         if check_id == "tools_api" and result.status == "fail":
             skip_rest = True
 
-    verdict, fixes, notes = diagnose(results, meta, rt)
+    verdict, score, profile, fixes, notes = diagnose(results, meta, rt)
     if not quiet:
-        report.verdict_block(verdict, fixes, notes)
+        report.verdict_block(verdict, score, profile, fixes, notes)
 
     return {
         "model": name,
@@ -65,6 +69,8 @@ def _check_model(rt, name, args, quiet: bool) -> dict:
         "context_length": meta.context_length,
         "verdict": verdict,
         "verdict_label": VERDICT_LABEL[verdict],
+        "score": score,
+        "profile": profile,
         "fixes": fixes,
         "notes": notes,
         "checks": [
@@ -118,7 +124,7 @@ def main(argv=None) -> None:
             "models": outputs,
         }, indent=2))
     else:
-        report.summary([(o["model"], o["verdict"]) for o in outputs])
+        report.summary([(o["model"], o["verdict"], o["score"]) for o in outputs])
 
     verdicts = {o["verdict"] for o in outputs}
     if NOT_READY in verdicts:

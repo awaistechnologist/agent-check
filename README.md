@@ -11,40 +11,36 @@ You pulled a model, wired it into OpenClaw / Claude Code / an MCP client / your 
 `agentcheck` probes every model installed on your machine **through the same OpenAI-compatible API your agent uses**, and tells you which ones can actually drive an agent — and how to fix the ones that almost can.
 
 ```
-$ agentcheck
+$ agentcheck llama3.1
 
 agentcheck v0.1.0
-endpoint http://localhost:11434 · ollama 0.9.6 · 2 model(s)
+endpoint http://localhost:11434 · ollama 0.9.6 · 1 model(s)
 
 llama3.1:latest  (8.0B · Q4_K_M · ctx 131,072)
   ✓ tools API (non-streaming)          2/2
   ✓ streaming tool call                2/2
   ✓ strict schema (enum + required)    2/2
   ✓ tool selection (3 tools)           2/2
+  ✗ tool selection (12 tools)          0/2   max_results='2' is not an integer
   ✗ no-tool restraint                  0/2   needlessly called search_files
+  ✓ argument fidelity (exact strings)   2/2
   ✓ multi-turn (uses tool result)      2/2
+  ✗ chained tool calls (2 steps)       0/2   guessed city='current city' instead of getting the location first
+  ✓ parallel tool calls                2/2
+  ✓ tool call after ~6k-token history   2/2
 
-  → ⚠️  READY WITH FIXES
+  → ⚠️  READY WITH FIXES · 68/100
+     simple agents (few tools): ✓ · many MCP tools: ✗ · multi-step tasks: ✗ · long sessions: ✓
+     • With 12 tools available it picks the right tool but botches the arguments
+       (max_results='2' is not an integer). Strict MCP servers reject type mismatches.
      • Calls tools when none is needed (needlessly called search_files). Expect pointless
-       tool loops in an agent. Lower the temperature your agent uses, or move to a larger model.
-     ℹ Ollama serves a small context window by default (4,096) regardless of what the model
-       supports — launch with OLLAMA_CONTEXT_LENGTH=32768 or set num_ctx in your agent.
-
-qwen2.5-coder:7b  (7.6B · Q4_K_M · ctx 32,768)
-  ✗ tools API (non-streaming)          0/2   tool call emitted as plain text: {"name": "get_weather", ...
-  – streaming tool call              skipped
-
-  → ❌ NOT AGENT-READY
-     • The model emits the tool call as plain JSON text instead of the structured tool_calls
-       field, so agents and MCP clients never see it. This is usually the runtime's chat
-       template, not the model — upgrade the runtime and re-pull the model.
-
-Summary
-  ⚠️  READY WITH FIXES         llama3.1:latest
-  ❌ NOT AGENT-READY          qwen2.5-coder:7b
+       tool loops in an agent.
+     • Guesses arguments instead of chaining tools (guessed city='current city' instead of
+       getting the location first) — multi-step tasks run on made-up inputs.
+     ℹ Handled a ~6k-token history without truncation (measured).
 ```
 
-Real output. Both of those models "support tools" on paper.
+Real output. This model "supports tools" on paper — and it does, right up until you give it a realistic tool count or a two-step task. Meanwhile `qwen2.5-coder:7b` on the same machine scores 0: it emits tool calls as plain JSON text that no agent ever sees, and `llama3.2:1b` lands at 46/100 with evidence like `guessed city='user'`.
 
 ## Why
 
@@ -69,8 +65,9 @@ Zero dependencies — pure Python stdlib, 3.10+.
 ## Usage
 
 ```bash
-agentcheck                          # check every installed Ollama model
+agentcheck                          # check every installed Ollama model (11 checks)
 agentcheck llama3.1 qwen3:14b       # check specific models
+agentcheck --quick                  # six core checks only, much faster
 agentcheck --endpoint http://localhost:1234   # LM Studio or any OpenAI-compatible server
 agentcheck --trials 5               # more trials = better flakiness detection
 agentcheck --json                   # machine-readable output
@@ -85,11 +82,16 @@ Exit codes are CI-friendly: `0` all ready · `1` ready with fixes · `2` any mod
 | **tools API** | The model can't make a basic native tool call — or emits it as plain text your agent never sees. |
 | **streaming tool call** | Tool calls are dropped when responses stream. Most agents stream. |
 | **strict schema** | Arguments ignore `required` fields and `enum` values — common at Q4 quants. |
-| **tool selection** | Given several tools, it picks the wrong one. Agents expose *many* MCP tools. |
+| **tool selection (3 tools)** | Given a few tools, it picks the wrong one. |
+| **tool selection (12 tools)** | A realistic MCP-style tool surface with near-duplicate distractors (`search_files` vs `search_web` vs `search_notes`). This is where small models die. |
 | **no-tool restraint** | It calls tools for questions that need none → pointless tool loops. |
+| **argument fidelity** | It rewrites exact strings — file paths, IDs, URLs — instead of copying them. |
 | **multi-turn** | It calls the tool, then ignores the result. The agent loop dies here. |
+| **chained calls** | Two dependent steps (get location → get weather *there*). Models that guess the intermediate value run your task on made-up inputs. |
+| **parallel calls** | "Tokyo *and* Paris" should be two calls, not one. |
+| **long context** | Tool calling after ~6k tokens of history — and it **measures truncation** via `usage.prompt_tokens`, so "your runtime silently cut the prompt" is a finding, not a guess. |
 
-Each behavioral check runs multiple trials (tool calling is stochastic) and reports flakiness, not just pass/fail. Failures map to specific, actionable diagnoses — runtime upgrade, quant bump, context setting, or "this model just can't."
+Each behavioral check runs multiple trials (tool calling is stochastic) and reports flakiness, not just pass/fail. Results roll up into a weighted **0–100 score**, a capability profile (simple agents · many MCP tools · multi-step tasks · long sessions), and specific, actionable diagnoses — runtime upgrade, quant bump, context setting, or "this model just can't."
 
 ## Supported runtimes
 
@@ -98,10 +100,9 @@ Each behavioral check runs multiple trials (tool calling is stochastic) and repo
 
 ## Roadmap
 
-- [ ] Parallel tool calls check
-- [ ] Long-context tool recall (does it still call tools correctly with 30k tokens of history?)
 - [ ] Per-agent profiles (`--profile openclaw` — checks tuned to what a specific framework needs)
 - [ ] Quant comparison mode (`agentcheck qwen3:14b-q4_K_M qwen3:14b-q8_0 --compare`)
+- [ ] Deeper long-context tiers (16k / 32k / 64k)
 - [ ] Shareable results (opt-in community dataset: model × quant × runtime)
 
 ## Contributing
